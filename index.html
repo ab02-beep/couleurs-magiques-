@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Les Couleurs Magiques</title>
+  <meta name="theme-color" content="#6C5CE7" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <style>
+    :root {
+      --bg: #FFF9EC;
+      --card: #FFFFFF;
+      --primary: #6C5CE7;
+      --accent: #00B894;
+      --warn: #FD79A8;
+      --text: #2D3436;
+      --muted: #636E72;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--card);
+      padding: 12px 16px;
+      border-radius: 16px;
+      box-shadow: 0 4px 14px rgba(0,0,0,.06);
+      margin-bottom: 16px;
+    }
+    h1 { font-size: 1.25rem; margin: 0; }
+    #cm-hud { font-weight: 700; font-size: .95rem; }
+    .controls, .tabs, .ages { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    button {
+      border: 0;
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      background: #EFEAFE;
+      color: var(--primary);
+    }
+    button.active { background: var(--primary); color: #fff; }
+    button.secondary { background: #E8F8F5; color: #00896F; }
+    button.danger { background: #FFE6EE; color: #C0392B; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 12px;
+    }
+    .tile {
+      background: var(--card);
+      border-radius: 18px;
+      padding: 20px 12px;
+      text-align: center;
+      box-shadow: 0 4px 12px rgba(0,0,0,.06);
+      user-select: none;
+    }
+    .tile .emoji { font-size: 2.6rem; display: block; margin-bottom: 8px; }
+    .challenge {
+      background: var(--card);
+      border-radius: 18px;
+      padding: 20px;
+      margin-top: 14px;
+      box-shadow: 0 4px 12px rgba(0,0,0,.06);
+    }
+    .prompt-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .swatch {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: #F4F5F7;
+      font-weight: 700;
+    }
+    .swatch-dot {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 2px solid rgba(0,0,0,.12);
+    }
+    .feedback { margin-top: 12px; font-weight: 700; min-height: 1.4em; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🌈 Les Couleurs Magiques</h1>
+    <div id="cm-hud">⭐ 0 | 🔥 0 | Tranche 2-3 : 0 réussites | 🔊</div>
+    <div class="controls">
+      <button id="btn-mute" class="secondary" type="button">Son / Muet</button>
+      <button id="btn-reset" class="danger" type="button">Réinitialiser</button>
+    </div>
+  </header>
+
+  <div class="ages" aria-label="Tranches d'âge">
+    <button class="age-btn active" data-age="2-3" type="button">2–3 ans</button>
+    <button class="age-btn" data-age="4-5" type="button">4–5 ans</button>
+    <button class="age-btn" data-age="6+" type="button">6+ ans</button>
+  </div>
+
+  <div class="tabs" aria-label="Modules">
+    <button class="tab-btn active" data-tab="instruments" type="button">🎸 Instruments</button>
+    <button class="tab-btn" data-tab="animals" type="button">🐾 Animaux</button>
+    <button class="tab-btn" data-tab="shapes" type="button">🔷 Formes</button>
+    <button class="tab-btn" data-tab="math" type="button">➕ Calcul</button>
+    <button class="tab-btn" data-tab="match" type="button">🎨 Couleurs &amp; Formes</button>
+  </div>
+
+  <main id="content"></main>
+
+  <script>
+  (() => {
+    const STORAGE_KEY = 'couleurs_magiques_state_v1';
+    const defaultState = {
+      ageGroup: '2-3',
+      stars: 0,
+      streak: 0,
+      muted: false,
+      completedByAge: { '2-3': 0, '4-5': 0, '6+': 0 }
+    };
+
+    let audioCtx = null;
+    let activeTab = 'instruments';
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return structuredClone(defaultState);
+        const parsed = JSON.parse(raw);
+        return {
+          ...defaultState,
+          ...parsed,
+          completedByAge: { ...defaultState.completedByAge, ...(parsed.completedByAge || {}) }
+        };
+      } catch {
+        return structuredClone(defaultState);
+      }
+    }
+
+    let state = loadState();
+
+    function saveState() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+    }
+
+    function getAudioContext() {
+      if (state.muted) return null;
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+
+    function safeSpeak(text, lang = 'fr-FR') {
+      if (state.muted) return;
+      if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = lang;
+        const voices = window.speechSynthesis.getVoices?.() || [];
+        const frVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('fr'));
+        if (frVoice) utter.voice = frVoice;
+        utter.onerror = () => {};
+        window.speechSynthesis.speak(utter);
+      } catch {}
+    }
+
+    function pauseAllAudio() {
+      try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch {}
+      if (audioCtx && audioCtx.state === 'running') audioCtx.suspend().catch(() => {});
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) pauseAllAudio();
+    });
+    window.addEventListener('pagehide', pauseAllAudio);
+
+    function playTone(freq, duration, type = 'sine', delay = 0, gainPeak = 0.25) {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    }
+
+    function playSuccessChime() {
+      playTone(523.25, 0.16, 'triangle', 0, 0.2);
+      playTone(659.25, 0.16, 'triangle', 0.1, 0.2);
+      playTone(783.99, 0.28, 'sine', 0.2, 0.22);
+    }
+
+    function playInstrumentSound(id) {
+      const cleanId = String(id).trim();
+      if (state.muted) return;
+      switch (cleanId) {
+        case 'piano':
+          playTone(261.63, 0.55, 'triangle', 0, 0.25);
+          playTone(329.63, 0.55, 'triangle', 0.04, 0.18);
+          playTone(392.00, 0.60, 'sine', 0.08, 0.15);
+          break;
+        case 'xylophone':
+          playTone(523.25, 0.25, 'sine', 0, 0.25);
+          playTone(659.25, 0.25, 'sine', 0.12, 0.22);
+          playTone(783.99, 0.35, 'sine', 0.24, 0.22);
+          break;
+        case 'guitar':
+          playTone(196.00, 0.45, 'sawtooth', 0, 0.12);
+          playTone(246.94, 0.45, 'triangle', 0.06, 0.16);
+          playTone(293.66, 0.50, 'triangle', 0.12, 0.16);
+          break;
+        case 'flute':
+          playTone(587.33, 0.45, 'sine', 0, 0.20);
+          playTone(659.25, 0.40, 'sine', 0.25, 0.18);
+          break;
+        case 'drum': {
+          const ctx = getAudioContext();
+          if (!ctx) return;
+          playTone(110, 0.22, 'sine', 0, 0.45);
+          const bufferSize = ctx.sampleRate * 0.14;
+          const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+          const data = buffer.getChannelData(0);
+          for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+          const noise = ctx.createBufferSource();
+          const filter = ctx.createBiquadFilter();
+          const gain = ctx.createGain();
+          noise.buffer = buffer;
+          filter.type = 'bandpass';
+          filter.frequency.value = 900;
+          gain.gain.value = 0.25;
+          noise.connect(filter);
+          filter.connect(gain);
+          gain.connect(ctx.destination);
+          noise.start();
+          break;
+        }
+        case 'trumpet':
+          playTone(349.23, 0.25, 'sawtooth', 0, 0.14);
+          playTone(440.00, 0.35, 'sawtooth', 0.18, 0.16);
+          break;
+      }
+    }
+
+    function recordWin(ageGroup = state.ageGroup, earnedStars = 1) {
+      state.ageGroup = ageGroup;
+      state.stars += earnedStars;
+      state.streak += 1;
+      state.completedByAge[ageGroup] = (state.completedByAge[ageGroup] || 0) + 1;
+      saveState();
+      renderHud();
+    }
+
+    function resetProgress() {
+      state = {
+        ...defaultState,
+        muted: state.muted,
+        completedByAge: { '2-3': 0, '4-5': 0, '6+': 0 }
+      };
+      saveState();
+      renderHud();
+    }
+
+    function requestParentGate(onSuccess) {
+      const a = Math.floor(Math.random() * 6) + 4;
+      const b = Math.floor(Math.random() * 5) + 3;
+      const answer = window.prompt(`Espace parents — Combien font ${a} + ${b} ?`);
+      if (answer === null) return;
+      if (Number(answer.trim()) === a + b) {
+        onSuccess();
+      } else {
+        safeSpeak('Réponse incorrecte');
+      }
+    }
+
+    function renderHud() {
+      const hud = document.getElementById('cm-hud');
+      if (!hud) return;
+      const done = state.completedByAge[state.ageGroup] || 0;
+      hud.textContent = `⭐ ${state.stars} | 🔥 ${state.streak} | Tranche ${state.ageGroup} : ${done} réussites | ${state.muted ? '🔇' : '🔊'}`;
+    }
+
+    const DATA = {
+      instruments: [
+        { id: 'piano', label: 'Piano', emoji: '🎹' },
+        { id: 'xylophone', label: 'Xylophone', emoji: '🎶' },
+        { id: 'guitar', label: 'Guitare', emoji: '🎸' },
+        { id: 'flute', label: 'Flûte', emoji: '🪈' },
+        { id: 'drum', label: 'Tambour', emoji: '🥁' },
+        { id: 'trumpet', label: 'Trompette', emoji: '🎺' }
+      ],
+      animals: [
+        { id: 'cat', label: 'Chat', emoji: '🐱' },
+        { id: 'dog', label: 'Chien', emoji: '🐶' },
+        { id: 'cow', label: 'Vache', emoji: '🐮' },
+        { id: 'frog', label: 'Grenouille', emoji: '🐸' },
+        { id: 'lion', label: 'Lion', emoji: '🦁', speak: 'Lion, rugissement' },
+        { id: 'owl', label: 'Hibou', emoji: '🦉', speak: 'Hibou, hou hou' },
+        { id: 'sheep', label: 'Mouton', emoji: '🐑', speak: 'Mouton, bêê' },
+        { id: 'duck', label: 'Canard', emoji: '🦆', speak: 'Canard, coin coin' }
+      ],
+      shapes: [
+        { id: 'circle', label: 'Cercle', emoji: '🔴' },
+        { id: 'square', label: 'Carré', emoji: '🟦' },
+        { id: 'star', label: 'Étoile', emoji: '⭐' },
+        { id: 'heart', label: 'Cœur', emoji: '💖' }
+      ]
+    };
+
+    const MATCH_COLORS = [
+      { id: 'red', label: 'Rouge', hex: '#E74C3C' },
+      { id: 'blue', label: 'Bleu', hex: '#3498DB' },
+      { id: 'yellow', label: 'Jaune', hex: '#F1C40F' },
+      { id: 'green', label: 'Vert', hex: '#2ECC71' }
+    ];
+
+    const MATCH_SHAPES = [
+      { id: 'circle', label: 'Cercle', svg: '<circle cx="30" cy="30" r="22" />' },
+      { id: 'square', label: 'Carré', svg: '<rect x="10" y="10" width="40" height="40" rx="6" />' },
+      { id: 'triangle', label: 'Triangle', svg: '<polygon points="30,8 54,50 6,50" />' },
+      { id: 'star', label: 'Étoile', svg: '<polygon points="30,5 37,22 55,22 41,33 46,51 30,40 14,51 19,33 5,22 23,22" />' }
+    ];
+
+    function shuffle(arr) {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    }
+
+    function renderMatchGame(container) {
+      const choiceCount = state.ageGroup === '2-3' ? 2 : state.ageGroup === '4-5' ? 3 : 4;
+      const pool = [];
+      for (const color of MATCH_COLORS) {
+        for (const shape of MATCH_SHAPES) {
+          pool.push({
+            key: `${color.id}_${shape.id}`,
+            color,
+            shape,
+            label: `${shape.label} ${color.label}`
+          });
+        }
+      }
+
+      const choices = shuffle(pool).slice(0, choiceCount);
+      const target = choices[Math.floor(Math.random() * choices.length)];
+      const modeLabel = state.ageGroup === '2-3'
+        ? `Trouve la couleur ${target.color.label}`
+        : `Associe : ${target.label}`;
+
+      container.innerHTML = `
+        <div class="challenge">
+          <div class="prompt-row">
+            <h2 style="margin:0;">${modeLabel}</h2>
+            <div class="swatch">
+              <span class="swatch-dot" style="background:${target.color.hex};"></span>
+              <span>${target.color.label}</span>
+              <button id="btn-read-target" class="secondary" type="button">🔊 Écouter</button>
+            </div>
+          </div>
+          <div class="grid">
+            ${choices.map((item) => `
+              <button class="tile match-btn" data-key="${item.key}" type="button">
+                <svg width="60" height="60" viewBox="0 0 60 60" fill="${item.color.hex}" aria-hidden="true">
+                  ${item.shape.svg}
+                </svg>
+                <div style="margin-top:8px;"><strong>${item.label}</strong></div>
+              </button>
+            `).join('')}
+          </div>
+          <div class="feedback" id="feedback"></div>
+        </div>
+      `;
+
+      document.getElementById('btn-read-target')?.addEventListener('click', () => {
+        safeSpeak(modeLabel);
+      });
+
+      container.querySelectorAll('.match-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const fb = document.getElementById('feedback');
+          const picked = choices.find((c) => c.key === btn.dataset.key);
+          const isWin = state.ageGroup === '2-3'
+            ? picked?.color.id === target.color.id
+            : btn.dataset.key === target.key;
+
+          if (isWin) {
+            recordWin(state.ageGroup, 1);
+            playSuccessChime();
+            safeSpeak('Bravo !');
+            fb.textContent = 'Bravo ! Association réussie (+1 étoile ⭐)';
+            setTimeout(() => renderMatchGame(container), 750);
+          } else {
+            safeSpeak('Essaie encore');
+            fb.textContent = 'Essaie encore !';
+          }
+        });
+      });
+    }
+
+    function renderContent() {
+      const container = document.getElementById('content');
+      if (!container) return;
+
+      if (activeTab === 'match') {
+        renderMatchGame(container);
+        return;
+      }
+
+      if (activeTab === 'math') {
+        const max = state.ageGroup === '2-3' ? 3 : state.ageGroup === '4-5' ? 6 : 10;
+        const a = Math.floor(Math.random() * max) + 1;
+        const b = Math.floor(Math.random() * max) + 1;
+        const sum = a + b;
+        const choices = [sum, sum + 1, Math.max(1, sum - 1)].filter((v, i, arr) => arr.indexOf(v) === i);
+        container.innerHTML = `
+          <div class="challenge">
+            <h2>Combien font ${a} + ${b} ?</h2>
+            <div class="grid">
+              ${choices.map((c) => `<button class="tile math-choice" data-val="${c}" type="button"><span class="emoji">${c}</span></button>`).join('')}
+            </div>
+            <div class="feedback" id="feedback"></div>
+          </div>
+        `;
+        container.querySelectorAll('.math-choice').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const fb = document.getElementById('feedback');
+            if (Number(btn.dataset.val) === sum) {
+              recordWin(state.ageGroup, 1);
+              playSuccessChime();
+              safeSpeak('Bravo !');
+              fb.textContent = 'Bravo ! +1 étoile ⭐';
+              setTimeout(renderContent, 700);
+            } else {
+              safeSpeak('Essaie encore');
+              fb.textContent = 'Essaie encore !';
+            }
+          });
+        });
+        return;
+      }
+
+      const items = DATA[activeTab] || [];
+      container.innerHTML = `
+        <div class="grid">
+          ${items.map((item) => `
+            <button class="tile item-btn" data-id="${item.id}" data-label="${item.label}" type="button">
+              <span class="emoji">${item.emoji}</span>
+              <strong>${item.label}</strong>
+            </button>
+          `).join('')}
+        </div>
+      `;
+      container.querySelectorAll('.item-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (activeTab === 'instruments') {
+            playInstrumentSound(btn.dataset.id);
+          } else if (activeTab === 'animals') {
+            const item = (DATA.animals || []).find((a) => a.id === btn.dataset.id);
+            safeSpeak(item?.speak || btn.dataset.label);
+          } else {
+            safeSpeak(btn.dataset.label);
+          }
+        });
+      });
+    }
+
+    document.querySelectorAll('.age-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.age-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.ageGroup = btn.dataset.age;
+        saveState();
+        renderHud();
+        renderContent();
+      });
+    });
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        activeTab = btn.dataset.tab;
+        renderContent();
+      });
+    });
+
+    document.getElementById('btn-mute')?.addEventListener('click', () => {
+      requestParentGate(() => {
+        state.muted = !state.muted;
+        if (state.muted) pauseAllAudio();
+        saveState();
+        renderHud();
+      });
+    });
+
+    document.getElementById('btn-reset')?.addEventListener('click', () => {
+      requestParentGate(resetProgress);
+    });
+
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
+
+    renderHud();
+    renderContent();
+  })();
+  </script>
+</body>
+</html>
